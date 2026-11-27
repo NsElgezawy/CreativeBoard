@@ -85,7 +85,7 @@ class TextEditor(QPlainTextEdit):
 
     def focusOutEvent(self, e):
         super().focusOutEvent(e)
-        QTimer.singleShot(0, self.finish)
+        QTimer.singleShot(0, self, self.finish)
 
     def finish(self):
         if not self._done:
