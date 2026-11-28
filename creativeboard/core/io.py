@@ -92,6 +92,8 @@ def export_pdf(doc: Document, path: str) -> None:
     p.setClipRect(doc.page_rect)
     if doc.background:
         p.fillRect(doc.page_rect, QColor(doc.background))
+    if doc.background_image is not None:
+        p.drawPixmap(doc.page_rect.toRect(), doc.background_image)
     paint_layers(doc, p, doc.page_rect)
     p.end()
 

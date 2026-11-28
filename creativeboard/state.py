@@ -84,6 +84,10 @@ class AppSettings:
     def sync(self) -> None:
         self._s.sync()
 
+    def reset(self) -> None:
+        """Clear all stored settings (replaces direct _s.clear() access)."""
+        self._s.clear()
+
 
 class ToolSettings(QObject):
     """What the user is currently drawing with.

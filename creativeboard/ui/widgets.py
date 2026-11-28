@@ -14,6 +14,8 @@ from ..state import PALETTE
 class IconButton(QAbstractButton):
     """Flat, modern icon button with hover / checked states."""
 
+    doubleClicked = Signal()  # emitted on mouse double-click; does NOT re-fire the click toggle
+
     def __init__(self, icon: str, tip: str = "", size: int = 32, icon_scale: float = 0.62,
                  checkable: bool = False, parent=None, accent_checked: bool = True,
                  danger: bool = False):
@@ -24,6 +26,7 @@ class IconButton(QAbstractButton):
         self._accent_checked = accent_checked
         self._danger = danger
         self._hover = False
+        self._dblclick_pending = False   # guard: suppress the automatic toggle on 2nd press
         self.setCheckable(checkable)
         self.setToolTip(tip)
         self.setFixedSize(size, size)
@@ -47,6 +50,21 @@ class IconButton(QAbstractButton):
     def leaveEvent(self, e):
         self._hover = False
         self.update()
+
+    def mousePressEvent(self, e):
+        """Suppress the press that is part of a double-click so checked state isn't toggled back."""
+        if self._dblclick_pending:
+            self._dblclick_pending = False
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        """Emit doubleClicked without changing the checked state."""
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._dblclick_pending = True  # will suppress the upcoming 2nd-press mousePressEvent
+            self.doubleClicked.emit()
+            e.accept()
 
     def paintEvent(self, e):
         p = QPainter(self)

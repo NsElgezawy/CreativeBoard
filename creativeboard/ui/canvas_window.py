@@ -20,10 +20,18 @@ from .surface import DrawSurface
 from .widgets import ColorDot, IconButton, MiniSlider, Swatch
 
 RAIL_TOOLS = [
-    ("select", "Select  (V)"), ("hand", "Pan  (Space / middle mouse)"), ("pen", "Pen  (P)"),
-    ("highlighter", "Highlighter  (H)"), ("eraser", "Eraser  (E)"), ("line", "Line  (L)"),
-    ("arrow", "Arrow  (A)"), ("rect", "Rectangle  (R)"), ("ellipse", "Ellipse  (O)"),
-    ("triangle", "Triangle  (U)"), ("diamond", "Diamond  (D)"), ("text", "Text  (T)"),
+    ("select",      "Select — Move, resize, and edit objects  (V)"),
+    ("hand",        "Pan — Drag to pan around the canvas  (Space / middle mouse)"),
+    ("pen",         "Pen — Freehand drawing  (P)"),
+    ("highlighter", "Highlighter — Semi-transparent marker  (H)"),
+    ("eraser",      "Eraser — Erase strokes; hold Ctrl for whole object  (E)"),
+    ("line",        "Line — Draw straight lines  (L)"),
+    ("arrow",       "Arrow — Draw directional arrows  (A)"),
+    ("rect",        "Rectangle — Draw rectangles and squares  (R)"),
+    ("ellipse",     "Ellipse — Draw circles and ovals  (O)"),
+    ("triangle",    "Triangle — Draw triangles  (U)"),
+    ("diamond",     "Diamond — Draw diamonds  (D)"),
+    ("text",        "Text — Insert formatted text  (T)"),
 ]
 PAGE_PRESETS = [("Full HD  1920 × 1080", (1920, 1080)), ("4K  3840 × 2160", (3840, 2160)),
                 ("HD  1280 × 720", (1280, 720)), ("Square  1080 × 1080", (1080, 1080)),
@@ -596,6 +604,31 @@ class CanvasWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     # file operations
     # ------------------------------------------------------------------ #
+    def force_close(self) -> None:
+        """Mark the window for unconditional close (no save prompt on the next closeEvent)."""
+        self._force_close = True
+
+    def load_background_image(self, image: "QPixmap") -> None:
+        """Load *image* as an editable background for the canvas.
+
+        The document is resized to match the pixmap dimensions, the colour
+        background is cleared, and ``doc.background_image`` is set so that
+        :py:class:`DrawSurface` and :py:func:`render_image` both paint it.
+        All existing drawing tools work on top of it immediately.
+        """
+        from PySide6.QtGui import QPixmap as _QPixmap  # local import keeps module-level clean
+        w, h = image.width(), image.height()
+        if w < 1 or h < 1:
+            return
+        new_doc = __import__("creativeboard.core.document", fromlist=["Document"]).Document(
+            w, h, None)
+        new_doc.background_image = image
+        self.doc.replace_with(new_doc)
+        self.surface.set_selection([])
+        self.surface.fit_to_window()
+        self._update_title()
+        self._update_page_label()
+
     def maybe_save(self) -> bool:
         """True if it is OK to discard / replace the current document."""
         if not self.doc.modified:
