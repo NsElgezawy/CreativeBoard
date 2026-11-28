@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Callable
 
 from PySide6.QtCore import QObject, QPointF, QRect, QRectF, QStandardPaths, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen, QScreen
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen, QPixmap, QScreen
 from PySide6.QtWidgets import QApplication
 
 from ..core import io as cbio
@@ -145,6 +145,7 @@ class OverlayController(QObject):
     annotationsVisibleChanged = Signal(bool)
     notify = Signal(str)
     screenshotSaved = Signal(str)
+    regionCaptured = Signal(object)   # carries QPixmap; emitted after a region capture
 
     def __init__(self, tools: ToolSettings, settings: AppSettings | None = None,
                  toolbar=None, parent=None):
@@ -286,12 +287,17 @@ class OverlayController(QObject):
     def autosave(self) -> None:
         # Make sure an in-progress text edit is part of the saved session.
         self.window.commit_text()
-        if self.doc.item_count():
-            try:
-                cbio.save_project(self.doc, self.autosave_path())
-                self.doc.path = None
-            except OSError:
-                pass
+        if not self.doc.item_count():
+            return
+        if not self.doc.modified:
+            # Nothing changed since the last save; skip the write to avoid
+            # unnecessary I/O on shutdown / periodic autosave calls.
+            return
+        try:
+            cbio.save_project(self.doc, self.autosave_path())
+            self.doc.path = None
+        except OSError:
+            pass
 
     def restore_last_session(self) -> bool:
         path = self.autosave_path()
@@ -370,19 +376,35 @@ class OverlayController(QObject):
             img = img.copy(r)
         return img
 
-    def begin_region_screenshot(self) -> None:
-        """Let the user drag a rectangle, then capture just that area."""
+    def begin_region_screenshot(self, callback: Callable[[QPixmap], None] | None = None) -> None:
+        """Let the user drag a rectangle, then capture just that area.
+
+        When *callback* is ``None`` (default) the captured region is saved to
+        disk and copied to the clipboard exactly as a full screenshot would be.
+
+        When *callback* is provided the region is converted to a ``QPixmap``
+        and passed directly to *callback* instead of being saved.  This is
+        used by the “Region → Canvas” workflow so the image can be opened as
+        an editable canvas background without touching the filesystem.
+        """
         prev_interact = self.interact
         self.window.show()
         self.window.set_click_through(False)
         self.window.activateWindow()
 
-        def done(rect):
+        def done(rect: QRect | None) -> None:
             self.window.set_click_through(prev_interact)
             if rect is None:
                 self.notify.emit("Screenshot cancelled")
                 return
-            self.screenshot(rect)
+            if callback is not None:
+                # Route pixmap directly to the caller; skip save/clipboard.
+                img = self.compose_screenshot(rect)
+                px = QPixmap.fromImage(img)
+                self.regionCaptured.emit(px)
+                callback(px)
+            else:
+                self.screenshot(rect)
 
         self.window.begin_region(done)
         self._raise_toolbar()

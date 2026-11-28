@@ -294,6 +294,11 @@ class DrawSurface(QWidget):
             p.fillRect(page, QColor(self.doc.background))
         else:
             self._paint_checker(p, page)
+        if self.doc.background_image is not None:
+            p.save()
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            p.drawPixmap(page.toRect(), self.doc.background_image)
+            p.restore()
         if self.show_grid and self.view.zoom >= 0.4:
             self._paint_grid(p, page)
 

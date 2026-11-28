@@ -7,7 +7,7 @@ import os
 import sys
 
 from PySide6.QtCore import QObject, QPoint, Qt, QTimer
-from PySide6.QtGui import QAction, QGuiApplication
+from PySide6.QtGui import QAction, QGuiApplication, QPixmap
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon
 
 from . import APP_NAME, APP_ORG, __version__
@@ -56,7 +56,8 @@ class CreativeBoardApp(QObject):
         self.mode = "overlay"
         self.canvas: CanvasWindow | None = None
         self._quitting = False
-        self.icon = make_app_icon()
+        # Reuse the icon that was already set on the QApplication at startup.
+        self.icon = qapp.windowIcon()
 
         self.toolbar = FloatingToolbar(self.tools, self.settings)
         self.overlay = OverlayController(self.tools, self.settings, self.toolbar)
@@ -79,6 +80,7 @@ class CreativeBoardApp(QObject):
         tb.clearRequested.connect(ov.clear)
         tb.screenshotRequested.connect(ov.screenshot)
         tb.regionRequested.connect(ov.begin_region_screenshot)
+        tb.regionToCanvasRequested.connect(self.region_to_canvas)
         tb.saveRequested.connect(self.show_save_menu)
         tb.canvasRequested.connect(self.open_canvas)
         tb.annotationsVisibleToggled.connect(ov.set_annotations_visible)
@@ -170,7 +172,7 @@ class CreativeBoardApp(QObject):
             if self.canvas is not None:
                 # The save prompt was already handled above; do not ask again
                 # when closeEvent() fires during shutdown.
-                self.canvas._force_close = True
+                self.canvas.force_close()
                 self.canvas.close()
             self.toolbar.close()
             self.qapp.quit()
@@ -194,22 +196,23 @@ class CreativeBoardApp(QObject):
         m.addSeparator()
         m.addAction("Edit annotations in Canvas", self.send_to_canvas)
         pos = self.toolbar.save_btn.mapToGlobal(QPoint(0, self.toolbar.save_btn.height() + 4))
-        if pos.y() + 200 > self.toolbar.screen().availableGeometry().bottom():
-            pos = self.toolbar.save_btn.mapToGlobal(QPoint(0, -190))
+        menu_h = m.sizeHint().height()
+        if pos.y() + menu_h > self.toolbar.screen().availableGeometry().bottom():
+            pos = self.toolbar.save_btn.mapToGlobal(QPoint(0, -(menu_h + 4)))
         m.exec(pos)
-
-    def _dialog_parent(self):
-        return None
 
     def _ask_path(self, title, flt, save=True, default="annotations.cbp") -> str:
         folder = self.settings.get("overlay/last_dir") or os.path.expanduser("~")
+        # Determine an appropriate parent window so the dialog appears on the right
+        # monitor and above always-on-top windows.
+        parent = self.canvas if (self.mode == "canvas" and self.canvas is not None) else self.toolbar
         # a plain top-level dialog needs the overlay out of the way
         was_draw = not self.overlay.interact
         self.overlay.set_interact(True)
         if save:
-            path, _ = QFileDialog.getSaveFileName(None, title, os.path.join(folder, default), flt)
+            path, _ = QFileDialog.getSaveFileName(parent, title, os.path.join(folder, default), flt)
         else:
-            path, _ = QFileDialog.getOpenFileName(None, title, folder, flt)
+            path, _ = QFileDialog.getOpenFileName(parent, title, folder, flt)
         if path:
             self.settings.set("overlay/last_dir", os.path.dirname(path))
         if was_draw:
@@ -239,13 +242,35 @@ class CreativeBoardApp(QObject):
             self.notify("No previous session found")
 
     def send_to_canvas(self) -> None:
-        from .core.document import Document
+        """Copy overlay annotations into Canvas mode with a white background.
+
+        If Canvas is already open and has unsaved changes, the user is prompted
+        to save (or discard) before the content is replaced.
+        """
+        if self.canvas is not None and self.canvas.doc.modified:
+            if not self.canvas.maybe_save():
+                return
         self.open_canvas()
-        d = self.overlay.doc.to_dict()
-        d["page"]["background"] = "#FFFFFF"
-        self.canvas.doc.replace_with(Document.from_dict(d))
+        new_doc = self.overlay.doc.clone_with_background("#FFFFFF")
+        self.canvas.doc.replace_with(new_doc)
         self.canvas.doc.path = None
         self.canvas.surface.fit_to_window()
+
+    def open_image_in_canvas(self, image: QPixmap) -> None:
+        """Open *image* as the editable background of the Canvas window.
+
+        If Canvas is already open with unsaved work the user is asked to save
+        first.  The Canvas window is shown/raised afterwards.
+        """
+        if self.canvas is not None and self.canvas.doc.modified:
+            if not self.canvas.maybe_save():
+                return
+        self.open_canvas()
+        self.canvas.load_background_image(image)
+
+    def region_to_canvas(self) -> None:
+        """Trigger a region-capture that routes the result into Canvas instead of a file."""
+        self.overlay.begin_region_screenshot(callback=self.open_image_in_canvas)
 
     # ------------------------------------------------------------------ #
     # hotkeys & tray
@@ -253,18 +278,30 @@ class CreativeBoardApp(QObject):
     def _hotkey_actions(self):
         ov = self.overlay
 
+        def _guard_overlay(fn):
+            """Wrap *fn* so it only executes when the overlay is the active mode.
+
+            Overlay-specific actions (clear, undo, toggle annotations, laser)
+            must not silently modify the hidden overlay while Canvas is open.
+            """
+            def guarded():
+                if self.mode != "overlay":
+                    return
+                fn()
+            return guarded
+
         def laser():
             self.tools.tool = "laser"
             ov.set_interact(False)
 
         return {
-            "toggle_mode": ov.toggle_mode,
-            "toggle_visible": lambda: ov.set_annotations_visible(not ov.annotations_visible),
-            "clear": ov.clear,
-            "screenshot": ov.screenshot,
-            "undo": ov.undo,
-            "laser": laser,
-            "toolbar": self.toolbar.cycle_mode,
+            "toggle_mode":    _guard_overlay(ov.toggle_mode),
+            "toggle_visible": _guard_overlay(lambda: ov.set_annotations_visible(not ov.annotations_visible)),
+            "clear":          _guard_overlay(ov.clear),
+            "screenshot":     ov.screenshot,          # works in both modes
+            "undo":           _guard_overlay(ov.undo),
+            "laser":          _guard_overlay(laser),
+            "toolbar":        self.toolbar.cycle_mode, # works in both modes
         }
 
     def _register_hotkeys(self) -> None:
@@ -277,6 +314,10 @@ class CreativeBoardApp(QObject):
                 failed.append(combo)
         if failed and self.hotkeys.supported:
             log.warning("hotkeys unavailable: %s", ", ".join(failed))
+            # Show a one-time non-intrusive toast so the user knows why a
+            # hotkey isn't responding (in addition to the log entry).
+            msg = "Hotkey conflict: " + ", ".join(failed) + " unavailable"
+            QTimer.singleShot(1500, lambda: self.notify(msg))
 
     def _build_tray(self) -> None:
         t = QSystemTrayIcon(self.icon, self)
@@ -342,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = AppSettings()
     if "--reset-settings" in argv:
-        settings._s.clear()
+        settings.reset()
     app = CreativeBoardApp(qapp, settings, hotkeys="--no-hotkeys" not in argv)
     app_ref[0] = app
     if pending_show[0]:
@@ -362,5 +403,5 @@ def main(argv: list[str] | None = None) -> int:
     if app.hotkeys.supported:
         QTimer.singleShot(1200, lambda: app.notify("CreativeBoard ready — Ctrl+Alt+D toggles drawing"))
     code = qapp.exec()
-    app.hotkeys.unregister_all()
+    app.hotkeys.unregister_all()   # idempotent; quit() already calls this but guard for clean exits
     return code

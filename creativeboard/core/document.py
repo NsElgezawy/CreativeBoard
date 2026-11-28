@@ -5,7 +5,7 @@ import uuid
 from typing import Iterable
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPixmap
 
 from . import commands as C
 from .items import Item, item_from_dict
@@ -53,6 +53,7 @@ class Document(QObject):
         self.active_index = 0
         self.path: str | None = None
         self._was_clean = True
+        self.background_image: QPixmap | None = None   # runtime-only; not persisted to .cbp
         self.undo_stack = C.UndoStack(on_change=self._on_stack)
 
     # -- notifications --------------------------------------------------- #
@@ -334,10 +335,21 @@ class Document(QObject):
         doc.active_index = max(0, min(int(d.get("active_layer", 0)), len(doc.layers) - 1))
         return doc
 
+    def clone_with_background(self, background: str | None) -> "Document":
+        """Return a new Document with the same layers/page but a different background colour.
+
+        The ``background_image`` of the clone is *not* copied — it is always ``None``.
+        Used by :py:meth:`send_to_canvas` so raw dict manipulation stays out of ``app.py``.
+        """
+        d = self.to_dict()
+        d["page"]["background"] = background
+        return Document.from_dict(d)
+
     def replace_with(self, other: "Document") -> None:
         """Adopt *other*'s content in place (used for Open / New), clearing history."""
         self.page_width, self.page_height = other.page_width, other.page_height
         self.background = other.background
+        self.background_image = other.background_image
         self.layers = other.layers
         self.active_index = other.active_index
         self.path = other.path

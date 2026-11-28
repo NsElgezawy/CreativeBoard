@@ -15,15 +15,52 @@ MINI, EXPANDED, COLLAPSED = "mini", "expanded", "collapsed"
 MODES = (MINI, EXPANDED, COLLAPSED)
 
 TOOL_BUTTONS = [
-    ("select", "Select / move  (V)"), ("pen", "Pen  (P)"), ("highlighter", "Highlighter  (H)"),
-    ("eraser", "Eraser  (E)  — Ctrl = whole object"), ("line", "Line  (L)"), ("arrow", "Arrow  (A)"),
-    ("rect", "Rectangle  (R)"), ("ellipse", "Ellipse  (O)"), ("text", "Text  (T)"),
-    ("laser", "Laser pointer  (K)"),
+    ("select",      "Select — Move and resize annotations  (V)"),
+    ("pen",         "Pen — Freehand drawing  (P)"),
+    ("highlighter", "Highlighter — Semi-transparent marker  (H)"),
+    ("eraser",      "Eraser — Erase strokes; hold Ctrl for whole object  (E)"),
+    ("line",        "Line — Draw straight lines  (L)"),
+    ("arrow",       "Arrow — Draw directional arrows  (A)"),
+    ("rect",        "Rectangle — Draw rectangles and squares  (R)"),
+    ("ellipse",     "Ellipse — Draw circles and ovals  (O)"),
+    ("text",        "Text — Type text annotations  (T)"),
+    ("laser",       "Laser Pointer — Temporary pointer for presenting  (K)"),
 ]
 MINI_TOOLS = ("pen", "highlighter", "eraser")
 WIDTH_RANGE = {"eraser": (4, 120), "text": (10, 140), "highlighter": (6, 70), "laser": (6, 40)}
 BTN = 30
 PAD = 7
+
+# ---------------------------------------------------------------------------
+# Action metadata registry — single source of truth for labels / icons / tips
+# ---------------------------------------------------------------------------
+# Format: key -> (icon_name, base_tooltip_text)
+# Dynamic hotkey suffixes are appended at toolbar construction time.
+_ACTION_REGISTRY: dict[str, tuple[str, str]] = {
+    "interact":       ("interact", "Interaction Mode — Click through to your apps"),
+    "draw":           ("draw",     "Drawing Mode — Annotate over your screen"),
+    "undo":           ("undo",     "Undo last action"),
+    "redo":           ("redo",     "Redo last action"),
+    "clear":          ("trash",    "Clear all screen annotations"),
+    "screenshot":     ("camera",   "Full Screen Capture — Save screenshot with annotations"),
+    "region":         ("region",   "Region Capture — Capture a screen area to file/clipboard"),
+    "region_canvas":  ("region",   "Screenshot to Canvas — Capture a screen area to edit in Canvas"),
+    "save":           ("save",     "Save, export, or open annotations"),
+    "canvas":         ("canvas",   "Open Canvas — Switch to standalone whiteboard workspace"),
+    "eye":            ("eye",      "Show / Hide — Toggle annotation visibility"),
+    "expand":         ("chev_r",   "Expand toolbar to show all tools"),
+    "shrink":         ("chev_l",   "Shrink toolbar to mini mode"),
+    "collapse":       ("minus",    "Collapse toolbar into a floating bubble"),
+    "quit":           ("power",    "Quit CreativeBoard"),
+}
+
+
+def _build_tip(base: str, hotkey: str | None) -> str:
+    """Append the active hotkey shortcut to a tooltip string."""
+    if hotkey:
+        return f"{base}  ({hotkey})"
+    return base
+
 
 
 class _Grip(QWidget):
@@ -95,6 +132,7 @@ class FloatingToolbar(QWidget):
     clearRequested = Signal()
     screenshotRequested = Signal()
     regionRequested = Signal()
+    regionToCanvasRequested = Signal()  # capture a screen region and open it in Canvas
     saveRequested = Signal()
     canvasRequested = Signal()
     annotationsVisibleToggled = Signal(bool)
@@ -106,6 +144,10 @@ class FloatingToolbar(QWidget):
                          | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
         self.setWindowTitle("CreativeBoard")
         self.tools = tools
         self.settings = settings
@@ -118,6 +160,12 @@ class FloatingToolbar(QWidget):
         self._popover = ColorPopover()
         self._popover.colorPicked.connect(self._on_color_picked)
         self.animations = True
+        # Build the per-action hotkey map so tooltips can include active shortcuts.
+        self._hotkeys: dict[str, str] = {}
+        if settings is not None:
+            from ..app import DEFAULT_HOTKEYS
+            for action, default in DEFAULT_HOTKEYS.items():
+                self._hotkeys[action] = settings.get(f"hotkeys/{action}", default)
 
         self._vbox = QVBoxLayout(self)
         self._vbox.setSpacing(2)
@@ -146,6 +194,7 @@ class FloatingToolbar(QWidget):
         for name, tip in TOOL_BUTTONS:
             b = IconButton(name, tip, BTN, checkable=True)
             b.clicked.connect(lambda _=False, n=name: self._pick_tool(n))
+            b.doubleClicked.connect(lambda n=name: self._double_click_tool(n))
             self.tool_btns[name] = b
         self.color_btn = ColorDot(size=BTN)
         self.color_btn.clicked.connect(self._open_colors)
@@ -154,41 +203,60 @@ class FloatingToolbar(QWidget):
         self.slider.valueChanged.connect(self._on_width)
         self.fill_btn = IconButton("rect", "Shape fill: none / tint / solid", BTN, accent_checked=False)
         self.fill_btn.clicked.connect(self.tools.cycle_fill)
-        self.interact_btn = IconButton("interact", "Switch to Interaction mode  (Ctrl+Alt+D)", BTN,
-                                       icon_scale=0.66)
+        hk_toggle = self._hotkeys.get("toggle_mode")
+        self.interact_btn = IconButton("interact",
+                                       _build_tip(_ACTION_REGISTRY["interact"][1], hk_toggle),
+                                       BTN, icon_scale=0.66)
         self.interact_btn.clicked.connect(lambda: self.interactToggled.emit(not self._interact))
+        hk_undo = None  # undo/redo use standard Ctrl+Z/Y inside canvas; overlay uses hotkeys
         self.undo_btn = IconButton("undo", "Undo  (Ctrl+Z)", BTN)
         self.undo_btn.clicked.connect(self.undoRequested)
         self.redo_btn = IconButton("redo", "Redo  (Ctrl+Y)", BTN)
         self.redo_btn.clicked.connect(self.redoRequested)
-        self.clear_btn = IconButton("trash", "Clear all annotations", BTN, danger=True)
+        self.clear_btn = IconButton("trash",
+                                    _build_tip(_ACTION_REGISTRY["clear"][1],
+                                               self._hotkeys.get("clear")),
+                                    BTN, danger=True)
         self.clear_btn.clicked.connect(self.clearRequested)
-        self.shot_btn = IconButton("camera", "Screenshot with annotations  (Ctrl+Alt+S)", BTN)
+        self.shot_btn = IconButton("camera",
+                                   _build_tip(_ACTION_REGISTRY["screenshot"][1],
+                                              self._hotkeys.get("screenshot")),
+                                   BTN)
         self.shot_btn.clicked.connect(self.screenshotRequested)
-        self.region_btn = IconButton("region", "Screenshot of a region", BTN)
+        self.region_btn = IconButton("region",
+                                     _build_tip(_ACTION_REGISTRY["region"][1], None),
+                                     BTN)
         self.region_btn.clicked.connect(self.regionRequested)
-        self.save_btn = IconButton("save", "Save annotations…", BTN)
+        self.region_canvas_btn = IconButton("region",
+                                            _build_tip(_ACTION_REGISTRY["region_canvas"][1], None),
+                                            BTN, icon_scale=0.56)
+        self.region_canvas_btn.clicked.connect(self.regionToCanvasRequested)
+        self.save_btn = IconButton("save", _ACTION_REGISTRY["save"][1], BTN)
         self.save_btn.clicked.connect(self.saveRequested)
-        self.canvas_btn = IconButton("canvas", "Open Canvas mode", BTN)
+        self.canvas_btn = IconButton("canvas", _ACTION_REGISTRY["canvas"][1], BTN)
         self.canvas_btn.clicked.connect(self.canvasRequested)
-        self.eye_btn = IconButton("eye", "Hide / show annotations  (Ctrl+Alt+Q)", BTN, checkable=True,
-                                  accent_checked=False)
+        self.eye_btn = IconButton("eye",
+                                  _build_tip(_ACTION_REGISTRY["eye"][1],
+                                             self._hotkeys.get("toggle_visible")),
+                                  BTN, checkable=True, accent_checked=False)
         self.eye_btn.clicked.connect(lambda: self._on_eye())
-        self.more_btn = IconButton("chev_r", "Expand toolbar", BTN)
+        self.more_btn = IconButton("chev_r", _ACTION_REGISTRY["expand"][1], BTN)
         self.more_btn.clicked.connect(lambda: self.set_mode(EXPANDED))
-        self.less_btn = IconButton("chev_l", "Shrink toolbar", BTN)
+        self.less_btn = IconButton("chev_l", _ACTION_REGISTRY["shrink"][1], BTN)
         self.less_btn.clicked.connect(lambda: self.set_mode(MINI))
-        self.collapse_btn = IconButton("minus", "Collapse to a dot", BTN)
+        self.collapse_btn = IconButton("minus", _ACTION_REGISTRY["collapse"][1], BTN)
         self.collapse_btn.clicked.connect(lambda: self.set_mode(COLLAPSED))
-        self.quit_btn = IconButton("power", "Quit CreativeBoard", BTN, danger=True)
+        self.quit_btn = IconButton("power", _ACTION_REGISTRY["quit"][1], BTN, danger=True)
         self.quit_btn.clicked.connect(self.quitRequested)
         self.orb.clicked.connect(lambda: self.set_mode(self._last_open_mode))
         self._seps = [_Sep() for _ in range(4)]
         self._spacer = _Spacer(14)
-        self._all = ([self._spacer, self.grip, self.orb, self.color_btn, self.slider, self.fill_btn, self.interact_btn,
-                      self.undo_btn, self.redo_btn, self.clear_btn, self.shot_btn, self.region_btn,
-                      self.save_btn, self.canvas_btn, self.eye_btn, self.more_btn, self.less_btn,
-                      self.collapse_btn, self.quit_btn] + list(self.tool_btns.values()) + self._seps)
+        self._all = ([self._spacer, self.grip, self.orb, self.color_btn, self.slider,
+                      self.fill_btn, self.interact_btn, self.undo_btn, self.redo_btn,
+                      self.clear_btn, self.shot_btn, self.region_btn, self.region_canvas_btn,
+                      self.save_btn, self.canvas_btn, self.eye_btn, self.more_btn,
+                      self.less_btn, self.collapse_btn, self.quit_btn]
+                     + list(self.tool_btns.values()) + self._seps)
         for w in self._all:
             w.setParent(self)
             w.hide()
@@ -228,7 +296,8 @@ class FloatingToolbar(QWidget):
             rows = [
                 [self.grip] + [tb[n] for n, _ in TOOL_BUTTONS] + [S[0], self.interact_btn],
                 [self._spacer, self.color_btn, self.slider, self.fill_btn, S[1], self.undo_btn,
-                 self.redo_btn, self.clear_btn, S[2], self.shot_btn, self.region_btn, self.save_btn,
+                 self.redo_btn, self.clear_btn, S[2], self.shot_btn, self.region_btn,
+                 self.region_canvas_btn, self.save_btn,
                  self.canvas_btn, S[3], self.eye_btn, self.less_btn, self.collapse_btn,
                  self.quit_btn],
             ]
@@ -267,12 +336,14 @@ class FloatingToolbar(QWidget):
     # ------------------------------------------------------------------ #
     def set_interact_mode(self, interact: bool) -> None:
         self._interact = interact
+        hk = self._hotkeys.get("toggle_mode")
         if interact:
             self.interact_btn.set_icon("draw")
-            self.interact_btn.setToolTip("Start drawing  (Ctrl+Alt+D)")
+            self.interact_btn.setToolTip(_build_tip(_ACTION_REGISTRY["draw"][1], hk))
         else:
             self.interact_btn.set_icon("interact")
-            self.interact_btn.setToolTip("Switch to Interaction mode — use your apps  (Ctrl+Alt+D / Esc)")
+            self.interact_btn.setToolTip(
+                _build_tip(_ACTION_REGISTRY["interact"][1] + " — use your apps (Esc)", hk))
         self.orb.active = not interact
         self.orb.update()
         self._sync("tool")
@@ -306,6 +377,19 @@ class FloatingToolbar(QWidget):
         self._sync("tool")
         if self._interact:
             self.interactToggled.emit(False)    # choosing a tool starts drawing
+
+    def _double_click_tool(self, name: str) -> None:
+        """Double-clicking the active drawing tool exits drawing mode.
+
+        Per the approved design (Option A): ``ToolSettings._tool`` is left
+        unchanged so the tool is remembered for next time.  All tool buttons
+        are unchecked and the app is pushed into interaction / click-through mode.
+        """
+        if self.tools.tool == name and not self._interact:
+            # Force all buttons to unchecked appearance without changing _tool
+            for b in self.tool_btns.values():
+                b.setChecked(False)
+            self.interactToggled.emit(True)
 
     def _on_width(self, v: float) -> None:
         self.tools.width = round(v)

@@ -30,6 +30,8 @@ def paint_page(doc: Document, p: QPainter, background: bool = True) -> None:
     p.setClipRect(doc.page_rect)
     if background and doc.background:
         p.fillRect(doc.page_rect, QColor(doc.background))
+    if background and doc.background_image is not None:
+        p.drawPixmap(doc.page_rect.toRect(), doc.background_image)
     paint_layers(doc, p, doc.page_rect)
     p.restore()
 
@@ -54,6 +56,8 @@ def render_image(doc: Document, scale: float = 1.0, transparent: bool = False,
     p.translate(-rect.topLeft())
     if not transparent and doc.background:
         p.fillRect(rect, QColor(doc.background))
+    if not transparent and doc.background_image is not None:
+        p.drawPixmap(doc.page_rect.toRect(), doc.background_image)
     if clip_to_page:
         p.setClipRect(doc.page_rect.intersected(rect))
     paint_layers(doc, p, rect)
