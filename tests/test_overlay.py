@@ -191,6 +191,27 @@ def test_region_selection_flow(ov):
     assert results[-1] is None
 
 
+def test_region_capture_callback_gets_pixmap_without_saving(ov, tmp_path):
+    ov.grabber = fake_grabber("#112233")
+    calls, captured = [], []
+    ov.regionCaptured.connect(captured.append)
+    ov.begin_region_screenshot(callback=calls.append)
+    drag(ov.window, [(10, 10), (110, 80)])
+    assert len(calls) == 1 and len(captured) == 1
+    assert captured[0].toImage() == calls[0].toImage()
+    assert (calls[0].width(), calls[0].height()) == (100, 70)
+    assert QColor(calls[0].toImage().pixel(5, 5)).name() == "#112233"
+    assert not list(tmp_path.glob("*.png"))
+
+
+def test_region_capture_cancel_skips_callback(ov):
+    msgs, calls = [], []
+    ov.notify.connect(msgs.append)
+    ov.begin_region_screenshot(callback=calls.append)
+    key(ov.window, Qt.Key.Key_Escape)
+    assert calls == [] and msgs[-1] == "Screenshot cancelled"
+
+
 def test_laser_in_overlay_leaves_no_annotations(ov):
     ov.set_interact(False)
     ov.tools.tool = "laser"

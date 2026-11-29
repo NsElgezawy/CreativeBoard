@@ -3,13 +3,15 @@ import subprocess
 import sys
 
 import pytest
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from creativeboard.app import DEFAULT_HOTKEYS, CreativeBoardApp
 from creativeboard.core.items import Shape, Stroke
+from creativeboard.core.render import render_image
 from creativeboard.state import AppSettings
 from creativeboard.single_instance import SingleInstance
 from tests.helpers import drag, line_pts
@@ -127,6 +129,70 @@ def test_send_to_canvas_copies_annotations(app):
     app.canvas.doc.undo_stack.set_clean()
 
 
+def test_open_image_in_canvas_uses_image_as_background(app):
+    img = QImage(64, 48, QImage.Format.Format_ARGB32)
+    img.fill(QColor("#123456"))
+    app.open_image_in_canvas(QPixmap.fromImage(img))
+    assert app.mode == "canvas"
+    assert (app.canvas.doc.page_width, app.canvas.doc.page_height) == (64, 48)
+    assert app.canvas.doc.background is None and app.canvas.doc.background_image is not None
+    assert not app.canvas.doc.modified
+    assert QColor(render_image(app.canvas.doc).pixel(10, 10)).name() == "#123456"
+
+
+def test_region_to_canvas_routes_capture_to_canvas(app, monkeypatch):
+    captured = []
+    monkeypatch.setattr(app.overlay, "begin_region_screenshot",
+                        lambda callback=None: captured.append(callback))
+    app.region_to_canvas()
+    assert len(captured) == 1 and callable(captured[0])
+    pix = QPixmap(20, 10)
+    pix.fill(QColor("#00ff00"))
+    captured[0](pix)
+    assert app.mode == "canvas" and app.canvas.doc.background_image is not None
+
+
+def test_open_image_in_canvas_cancelled_save_keeps_document(app, monkeypatch):
+    app.open_canvas()
+    app.canvas.doc.add_item(Shape("rect", QPointF(5, 5), QPointF(30, 30)))
+    prompts = []
+    monkeypatch.setattr(app.canvas, "maybe_save", lambda: prompts.append(True) or False)
+    pix = QPixmap(20, 10)
+    pix.fill(QColor("#00ff00"))
+    app.open_image_in_canvas(pix)
+    assert prompts == [True]
+    assert app.canvas.doc.item_count() == 1 and app.canvas.doc.background_image is None
+
+
+def test_overlay_hotkeys_are_guarded_in_canvas(app, monkeypatch):
+    app.tools.tool = "pen"
+    app.overlay.doc.add_item(Stroke([QPointF(1, 1), QPointF(30, 30)]))
+    app.open_canvas()
+    before_interact = app.overlay.interact
+    screenshot_calls = []
+    monkeypatch.setattr(app.overlay, "screenshot", lambda: screenshot_calls.append(True))
+    acts = app._hotkey_actions()
+    acts["clear"]()
+    acts["undo"]()
+    acts["toggle_mode"]()
+    acts["laser"]()
+    assert app.overlay.doc.item_count() == 1
+    assert app.overlay.interact == before_interact
+    assert app.tools.tool == "pen"
+    acts["screenshot"]()
+    assert screenshot_calls == [True]
+
+
+def test_hotkey_conflict_notifies(app, monkeypatch):
+    notifications = []
+    monkeypatch.setattr(app, "notify", notifications.append)
+    monkeypatch.setattr(app.hotkeys, "register", lambda *args: False)
+    monkeypatch.setattr(type(app.hotkeys), "supported", property(lambda self: True))
+    monkeypatch.setattr(QTimer, "singleShot", lambda ms, fn: fn())
+    app._register_hotkeys()
+    assert notifications and "Hotkey conflict" in notifications[-1]
+
+
 def test_quit_saves_state_and_session(app, tmp_path):
     app.toolbar.set_mode("mini")
     app.tools.tool = "arrow"
@@ -225,7 +291,7 @@ def test_single_instance_framed_fragmented_message():
 def test_cli_version():
     out = subprocess.run([sys.executable, "-m", "creativeboard", "--version"], cwd=ROOT,
                          capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0 and "CreativeBoard 1.0.0" in out.stdout
+    assert out.returncode == 0 and "CreativeBoard 1.1.0" in out.stdout
 
 
 def test_full_app_launches_and_exits_cleanly(tmp_path):

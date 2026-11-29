@@ -26,7 +26,6 @@ class IconButton(QAbstractButton):
         self._accent_checked = accent_checked
         self._danger = danger
         self._hover = False
-        self._dblclick_pending = False   # guard: suppress the automatic toggle on 2nd press
         self.setCheckable(checkable)
         self.setToolTip(tip)
         self.setFixedSize(size, size)
@@ -51,18 +50,9 @@ class IconButton(QAbstractButton):
         self._hover = False
         self.update()
 
-    def mousePressEvent(self, e):
-        """Suppress the press that is part of a double-click so checked state isn't toggled back."""
-        if self._dblclick_pending:
-            self._dblclick_pending = False
-            e.accept()
-            return
-        super().mousePressEvent(e)
-
     def mouseDoubleClickEvent(self, e):
-        """Emit doubleClicked without changing the checked state."""
+        """Emit doubleClicked without re-triggering the button's click action."""
         if e.button() == Qt.MouseButton.LeftButton:
-            self._dblclick_pending = True  # will suppress the upcoming 2nd-press mousePressEvent
             self.doubleClicked.emit()
             e.accept()
 

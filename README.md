@@ -40,6 +40,9 @@ The application is intentionally simple to run:
 - Adjustable color, stroke width, opacity, fill mode, bold, and italic text.
 - Whiteboard, blackboard, greenboard, and transparent backgrounds.
 - Screenshot the full screen or a selected region, with annotations included.
+- Capture a screen region directly into Canvas as an editable background.
+- Descriptive tooltips with active hotkey shortcuts.
+- Double-click the active tool to return to Interaction mode while keeping the tool selected.
 - Save annotations as `.cbp` projects or export transparent PNGs.
 - Send overlay annotations directly to Canvas mode for further editing.
 - Move the overlay to the next monitor from the tray menu.
@@ -60,6 +63,8 @@ The application is intentionally simple to run:
 ### Application behavior
 
 - Single-instance guard: launching CreativeBoard again brings the existing window forward.
+- Unsaved-canvas protection before replacing a modified Canvas document.
+- Hotkey conflict notifications when a global shortcut is unavailable.
 - Automatic recovery from unexpected UI errors so the overlay cannot trap the user.
 - Restore the previous session on startup.
 - Persistent settings in `%APPDATA%\CreativeBoard\settings.ini`.
@@ -126,9 +131,11 @@ normally while annotations remain visible.
 1. Press **Ctrl+Alt+D**, click a drawing tool, or use the toolbar to enter **Drawing mode**.
 2. Draw over any application.
 3. Press **Esc**, **Ctrl+Alt+D**, or the pointer button to return to Interaction mode.
+4. Double-click the active tool to return to Interaction mode while remembering that tool.
 
-The toolbar can be dragged anywhere on screen. Use its context menu to switch between Mini,
-Expanded, and Collapsed modes, or press **Ctrl+Alt+T**.
+Use the **Screenshot to Canvas** button to capture a region and open it as an editable Canvas
+background. The toolbar can be dragged anywhere on screen. Use its context menu to switch between
+Mini, Expanded, and Collapsed modes, or press **Ctrl+Alt+T**.
 
 ### Canvas mode
 
@@ -274,7 +281,7 @@ performance-sensitive paths, and application startup/shutdown.
 Current local result:
 
 ```text
-177 passed
+188 passed
 ```
 
 ## Building a release
@@ -300,6 +307,7 @@ Roadmap items are directional and may change based on feedback.
 ## Known limitations
 
 - Version 1 covers one monitor at a time; use the tray menu to move the overlay.
+- Screenshot backgrounds in Canvas are runtime-only and are not embedded in `.cbp` projects.
 - Windows-specific behavior is implemented with Win32 calls. Automated tests run headless, so
   click-through and global-hotkey behavior should also be verified manually on Windows.
 - The application is intentionally local-only in version 1.

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QPointF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
@@ -608,7 +608,7 @@ class CanvasWindow(QMainWindow):
         """Mark the window for unconditional close (no save prompt on the next closeEvent)."""
         self._force_close = True
 
-    def load_background_image(self, image: "QPixmap") -> None:
+    def load_background_image(self, image: QPixmap) -> None:
         """Load *image* as an editable background for the canvas.
 
         The document is resized to match the pixmap dimensions, the colour
@@ -616,12 +616,10 @@ class CanvasWindow(QMainWindow):
         :py:class:`DrawSurface` and :py:func:`render_image` both paint it.
         All existing drawing tools work on top of it immediately.
         """
-        from PySide6.QtGui import QPixmap as _QPixmap  # local import keeps module-level clean
         w, h = image.width(), image.height()
         if w < 1 or h < 1:
             return
-        new_doc = __import__("creativeboard.core.document", fromlist=["Document"]).Document(
-            w, h, None)
+        new_doc = Document(w, h, None)
         new_doc.background_image = image
         self.doc.replace_with(new_doc)
         self.surface.set_selection([])

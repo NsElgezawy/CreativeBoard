@@ -2,10 +2,11 @@ import os
 
 import pytest
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtTest import QTest
 
 from creativeboard.core.items import Shape, Stroke
+from creativeboard.core.render import render_image
 from creativeboard.state import AppSettings, ToolSettings
 from creativeboard.ui.canvas_window import CanvasWindow
 from tests.helpers import drag, line_pts, key
@@ -287,9 +288,20 @@ def test_force_close_skips_second_save_prompt(win, monkeypatch):
     prompts = []
     monkeypatch.setattr(QMessageBox, "exec",
                         lambda self: prompts.append(1) or QMessageBox.StandardButton.Cancel)
-    win._force_close = True
+    win.force_close()
     win.close()
     assert not win.isVisible() and not prompts
+
+
+def test_load_background_image_sets_page_and_renders(win):
+    img = QImage(80, 60, QImage.Format.Format_ARGB32)
+    img.fill(QColor("#336699"))
+    win.load_background_image(QPixmap.fromImage(img))
+    assert (win.doc.page_width, win.doc.page_height) == (80, 60)
+    assert win.doc.background is None and win.doc.background_image is not None
+    assert not win.doc.modified
+    assert win.page_label.text() == "80 \u00d7 60"
+    assert QColor(render_image(win.doc).pixel(5, 5)).name() == "#336699"
 
 
 def test_undo_redo_buttons_reflect_history(win):
